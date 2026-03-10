@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>倉庫出庫照合 v20</title>
+    <style>
+        body { font-family: sans-serif; text-align: center; background: #f8f9fa; margin: 0; padding: 15px; }
+        #view-finder { width: 100%; height: 200px; background: #000; border-radius: 12px; overflow: hidden; border: 4px solid #dee2e6; margin-bottom: 10px; position: relative; }
+        video { width: 100%; height: 100%; object-fit: cover; }
+        
+        .btn-group { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 15px; }
+        .btn-action { padding: 15px 5px; font-size: 1rem; font-weight: bold; border: none; border-radius: 8px; color: white; cursor: pointer; }
+        #btn-scan-doc { background: #007bff; }
+        #btn-scan-cargo { background: #17a2b8; }
+        .btn-action:active { opacity: 0.8; transform: translateY(2px); }
+
+        #status-board { padding: 15px; background: white; border-radius: 10px; box-shadow: 0 2px 5px rgba(0,0,0,0.1); }
+        .data-label { font-size: 0.8rem; color: #666; margin-top: 10px; }
+        .data-value { font-size: 1.2rem; font-weight: bold; min-height: 1.5rem; color: #333; margin-bottom: 5px; }
+        
+        #result-display { padding: 20px; border-radius: 8px; font-size: 1.6rem; font-weight: bold; margin-top: 10px; display: none; }
+        .match { display: block !important; background: #28a745; color: white; }
+        .error { display: block !important; background: #dc3545; color: white; }
+        
+        .btn-clear { display: block; width: 60%; margin: 20px auto 0; padding: 10px; background: #6c757d; color: white; border: none; border-radius: 8px; }
+        .scanning-mark { position: absolute; top: 10px; left: 10px; background: red; color: white; padding: 2px 8px; border-radius: 4px; font-size: 0.7rem; display: none; }
+    </style>
+</head>
+<body>
+
+<h3>📦 出庫照合 (確実操作版)</h3>
+
+<div id="view-finder">
+    <video id="video" autoplay playsinline></video>
+    <div id="scan-indicator" class="scanning-mark">SCANNING...</div>
+</div>
+
+<div class="btn-group">
+    <button id="btn-scan-doc" class="btn-action">① 書類を読む</button>
+    <button id="btn-scan-cargo" class="btn-action">② 貨物を読む</button>
+</div>
+
+<div id="status-board">
+    <div class="data-label">① 書類(11桁)</div>
+    <div id="val-doc" class="data-value">---</div>
+    
+    <div class="data-label">② 貨物(加工済)</div>
+    <div id="val-cargo" class="data-value">---</div>
+    
+    <div id="result-display"></div>
+    <button id="btn-clear" class="btn-clear">内容をクリア</button>
+</div>
+
+<script>
+    let docData = "";
+    let cargoData = "";
+    let currentMode = null;
+    let barcodeDetector;
+    const video = document.getElementById('video');
+
+    if ('BarcodeDetector' in window) {
+        barcodeDetector = new BarcodeDetector({ formats: ['code_128', 'code_39'] });
+    } else {
+        alert("最新のスキャン機能に対応していません。Chrome等をご使用ください。");
+    }
+
+    async function startCamera() {
+        if (!video.srcObject) {
+            const stream = await navigator.mediaDevices.getUserMedia({ 
+                video: { facingMode: "environment", width: { ideal: 1280 }, height: { ideal: 720 } } 
+            });
+            video.srcObject = stream;
+        }
+        document.getElementById('scan-indicator').style.display = "block";
+        scanLoop();
+    }
+
+    async function scanLoop() {
+        if (!currentMode || !video.srcObject) return;
+        try {
+            const barcodes = await barcodeDetector.detect(video);
+            if (barcodes.length > 0) {
+                handleDetectedCode(barcodes[0].rawValue);
+                return;
+            }
+        } catch (e) {}
+        requestAnimationFrame(scanLoop);
+    }
+
+    function handleDetectedCode(code) {
+        document.getElementById('scan-indicator').style.display = "none";
+        beep(440, 100);
+
+        if (currentMode === 'doc') {
+            docData = code;
+            document.getElementById('val-doc').innerText = docData;
+            // 書類を読み直した時も結果表示をリセット
+            resetCompareView(); 
+        } else if (currentMode === 'cargo') {
+            const clean = code.substring(0, 12).replace(/-/g, "");
+            cargoData = clean;
+            document.getElementById('val-cargo').innerText = clean;
+            compare();
+        }
+        currentMode = null;
+    }
+
+    document.getElementById('btn-scan-doc').onclick = () => { currentMode = 'doc'; startCamera(); };
+    document.getElementById('btn-scan-cargo').onclick = () => {
+        if (!docData) { alert("先に「書類」を読み取ってください。"); return; }
+        currentMode = 'cargo';
+        startCamera();
+    };
+
+    function compare() {
+        const display = document.getElementById('result-display');
+        if (docData === cargoData) {
+            display.innerText = "✅ 一致 (OK)";
+            display.className = "match";
+            beep(880, 400);
+        } else {
+            display.innerText = "❌ 不一致 (ERROR)";
+            display.className = "error";
+            errorBeep();
+        }
+    }
+
+    // 比較表示をリセットする関数
+    function resetCompareView() {
+        const display = document.getElementById('result-display');
+        display.style.display = "none";
+        display.innerText = "";
+        display.className = "";
+        document.getElementById('val-cargo').innerText = "---";
+        cargoData = "";
+    }
+
+    // クリアボタン：全ての表示を完全に消去
+    document.getElementById('btn-clear').onclick = () => {
+        if (confirm("全てのデータを消去し、初期状態に戻します。よろしいでしょうか？")) {
+            docData = "";
+            document.getElementById('val-doc').innerText = "---";
+            document.getElementById('scan-indicator').style.display = "none";
+            resetCompareView(); // 一致・不一致表示もここで消える
+            currentMode = null;
+        }
+    };
+
+    function beep(f, d) {
+        const c = new AudioContext(); const o = c.createOscillator();
+        o.connect(c.destination); o.frequency.value = f; o.start();
+        setTimeout(() => { o.stop(); c.close(); }, d);
+    }
+
+    function errorBeep() {
+        const c = new AudioContext();
+        [0, 0.4].forEach(d => {
+            [100, 150, 200].forEach(f => {
+                const o = c.createOscillator(); o.type = 'square'; o.frequency.value = f;
+                o.connect(c.destination); o.start(c.currentTime + d); o.stop(c.currentTime + d + 0.25);
+            });
+        });
+    }
+</script>
+</body>
+</html>
